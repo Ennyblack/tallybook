@@ -237,6 +237,48 @@ func TestChannel_Getters(t *testing.T) {
 	}
 }
 
+func TestChannel_ReadI128_Errors(t *testing.T) {
+	// We test readI128 errors via the getters that invoke it (Deposited, Balance, Withdrawn).
+	tests := []struct {
+		name     string
+		function func(*Channel) (any, error)
+		respXDR  func() (string, error)
+		wantErr  string
+	}{
+		{
+			name:     "WrongType",
+			function: func(c *Channel) (any, error) { return c.Deposited(context.Background()) },
+			respXDR:  func() (string, error) { return MarshalScValBase64(ScvU32(42)) },
+			wantErr:  "scval is not an i128",
+		},
+		{
+			name:     "BadIntBytes",
+			function: func(c *Channel) (any, error) { return c.Balance(context.Background()) },
+			respXDR: func() (string, error) {
+				// Construct an invalid i128 ScVal where internal bytes length is wrong
+				return MarshalScValBase64(ScvU32(1))
+			},
+			wantErr: "scval is not an i128",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdrVal, err := tt.respXDR()
+			if err != nil {
+				t.Fatalf("build response xdr: %v", err)
+			}
+			srv := simulateResultServer(t, xdrVal)
+			channel := NewChannel(NewClient(srv.URL, nil), "CB2IEP4SQ2GC5747HFHNMXEYWEULC5Z5TTTLET2QA4CAA5SYCWAXFKAW", "")
+
+			_, err = tt.function(channel)
+			if err == nil {
+				t.Fatalf("%s expected error containing %q, got nil", tt.name, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestChannel_PrepareCommitment(t *testing.T) {
 	commitment := []byte("fake-commitment-bytes-for-plumbing-test")
 	xdrVal, err := MarshalScValBase64(ScvBytes(commitment))

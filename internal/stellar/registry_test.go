@@ -1,6 +1,7 @@
 package stellar
 
 import (
+	"time"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -84,6 +85,32 @@ func sequencedFixtureServer(t *testing.T, fixtures map[string][]string) *httptes
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// ExampleStatementRegistry_VerifyUsage demonstrates how a caller uses
+// StatementRegistry.VerifyUsage to verify a merkle proof against an
+// anchored statement's usage root.
+//
+// Because VerifyUsage takes a context.Context and performs I/O against the
+// Soroban RPC endpoint, this example uses a compile-checked test stub server
+// and a context with an explicit timeout per CLAUDE.md §8 rather than
+// making live network calls. No // Output: comment is asserted because
+// the example is included for compile-time signature protection and
+// documentation rather than output capture.
+func ExampleStatementRegistry_VerifyUsage() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	srv := sequencedFixtureServer(&testing.T{}, map[string][]string{
+		"simulateTransaction": {"registry_verify_usage"},
+	})
+	client := NewClient(srv.URL, nil)
+	registry := NewStatementRegistry(client, realRegistryContractID, "Test SDF Network ; September 2015")
+
+	leaf := sha256.Sum256([]byte("test-leaf-data"))
+	proof := [][32]byte{sha256.Sum256([]byte("test-proof-sibling"))}
+
+	_, _ = registry.VerifyUsage(ctx, registryOperator, 3, leaf, proof)
 }
 
 func TestStatementRegistry_Anchor(t *testing.T) {

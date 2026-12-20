@@ -1,6 +1,9 @@
 package stellar
 
 import (
+	"testing"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -11,11 +14,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"testing"
-
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/strkey"
 )
+
 
 // realOperator is a real operator address with real published price book
 // versions on the deployed testnet price_book contract (§4:
@@ -283,4 +285,154 @@ func ExamplePriceBookVersion() {
 	// version: 1
 	// uri: https://pay.example.com/schedule-v1.json
 	// effective_ledger: 5000000
+}
+func TestDecodePriceBookVersion_Errors(t *testing.T) {
+	validOperator, err := ScvAddress("GAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7JZX")
+	if err != nil {
+		t.Fatalf("setup address: %v", err)
+	}
+
+	buildValidMap := func() []xdr.ScMapEntry {
+		return []xdr.ScMapEntry{
+			{Key: ScvString("operator"), Val: validOperator},
+			{Key: ScvString("version"), Val: ScvU32(1)},
+			{Key: ScvString("schedule_hash"), Val: ScvBytes(make([]byte, 32))},
+			{Key: ScvString("uri"), Val: ScvString("https://example.com/pricebook")},
+			{Key: ScvString("effective_ledger"), Val: ScvU32(100)},
+			{Key: ScvString("published_ledger"), Val: ScvU32(90)},
+		}
+	}
+
+	tests := []struct {
+        name    string
+		entries []xdr.ScMapEntry
+		mapVal  *xdr.ScVal
+	}{
+		{
+			name: "not a map",
+			mapVal: func() *xdr.ScVal {
+				v := ScvU32(1)
+				return &v
+			}(),
+		},
+		{
+			name: "missing operator",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				return entries[1:]
+			}(),
+		},
+		{
+			name: "invalid operator type",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[0] = xdr.ScMapEntry{Key: ScvString("operator"), Val: ScvU32(999)}
+				return entries
+			}(),
+		},
+		{
+			name: "missing version",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				// remove version (index 1)
+				return append(entries[:1], entries[2:]...)
+			}(),
+		},
+		{
+			name: "invalid version type",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[1] = xdr.ScMapEntry{Key: ScvString("version"), Val: ScvString("not-u32")}
+				return entries
+			}(),
+		},
+		{
+			name: "missing schedule_hash",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				return append(entries[:2], entries[3:]...)
+			}(),
+		},
+		{
+			name: "invalid schedule_hash bytes type",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[2] = xdr.ScMapEntry{Key: ScvString("schedule_hash"), Val: ScvU32(123)}
+				return entries
+			}(),
+		},
+		{
+			name: "schedule_hash wrong length",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[2] = xdr.ScMapEntry{Key: ScvString("schedule_hash"), Val: ScvBytes([]byte{1, 2, 3})}
+				return entries
+			}(),
+		},
+		{
+			name: "missing uri",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				return append(entries[:3], entries[4:]...)
+			}(),
+		},
+		{
+			name: "invalid uri type",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[3] = xdr.ScMapEntry{Key: ScvString("uri"), Val: ScvU32(123)}
+				return entries
+			}(),
+		},
+		{
+			name: "missing effective_ledger",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				return append(entries[:4], entries[5:]...)
+			}(),
+		},
+		{
+			name: "invalid effective_ledger type",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[4] = xdr.ScMapEntry{Key: ScvString("effective_ledger"), Val: ScvString("abc")}
+				return entries
+			}(),
+		},
+		{
+			name: "missing published_ledger",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				return entries[:5]
+			}(),
+		},
+		{
+			name: "invalid published_ledger type",
+			entries: func() []xdr.ScMapEntry {
+				entries := buildValidMap()
+				entries[5] = xdr.ScMapEntry{Key: ScvString("published_ledger"), Val: ScvString("abc")}
+				return entries
+			}(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var val xdr.ScVal
+			if tt.mapVal != nil {
+				val = *tt.mapVal
+			} else {
+				mapType := xdr.ScMap(tt.entries)
+				val = xdr.ScVal{
+					Type: xdr.ScValTypeScvMap,
+					Map:  &mapType,
+				}
+			}
+
+			_, err := decodePriceBookVersion(val)
+			if err == nil {
+				t.Errorf("decodePriceBookVersion() expected error for %s, got nil", tt.name)
+			}
+		})
+	}
 }

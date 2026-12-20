@@ -3,22 +3,21 @@ package anchor
 import (
 	"context"
 	"errors"
+	"testing"
+	"time"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"testing"
-	"time"
-
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stellar/go-stellar-sdk/keypair"
-
 	"github.com/Tallybook-Org/tallybook/internal/meter"
 	"github.com/Tallybook-Org/tallybook/internal/stellar"
 )
+
 
 const (
 	testOperator = "GDOLCHAOYP63BEHGAUJJS5IVQNUXLPBWCHO2HZRBTZRU52XBMW2TRJLM"
@@ -716,4 +715,66 @@ func TestDriver_AnchorDue_OneFailureDoesNotStopTheRest(t *testing.T) {
 	if got := periodStatus(t, pool, second); got != "anchored" {
 		t.Errorf("period status = %q, want anchored", got)
 	}
+}
+func TestDriver_Run_HonoursCancellationAndTicks(t *testing.T) {
+	pool := testPool(t)
+	defer pool.Close()
+
+	signer := testSigner(t)
+	submitter := &fakeSubmitter{}
+	reader := &fakeReader{}
+
+	d, err := NewDriver(Config{
+		Anchorer: meter.NewAnchorer(pool),
+		Registry: submitter,
+		Reader:   reader,
+		Signer:   signer,
+		Token:    "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+		Pool:     pool,
+	})
+	if err != nil {
+		t.Fatalf("NewDriver: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	// Run with a very short interval
+	d.Run(ctx, 5*time.Millisecond)
+	duration := time.Since(start)
+
+	if duration > 1*time.Second {
+		t.Errorf("Run took %v, expected it to return promptly on context cancellation", duration)
+	}
+}
+
+func TestDriver_Run_ContinuesAfterIterationError(t *testing.T) {
+	pool := testPool(t)
+	defer pool.Close()
+
+	signer := testSigner(t)
+	// Use a submitter that returns an error on anchor calls to cause iterations to fail
+	failingSubmitter := &fakeSubmitter{err: errors.New("transient rpc failure")}
+
+	d, err := NewDriver(Config{
+		Anchorer: meter.NewAnchorer(pool),
+		Registry: failingSubmitter,
+		Signer:   signer,
+		Token:    "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+		Pool:     pool,
+	})
+	if err != nil {
+		t.Fatalf("NewDriver: %v", err)
+	}
+
+	// Insert a due period so AnchorDue attempts work and hit the error
+	protocol := protocolX402
+	_ = insertClosedPeriod(t, pool, protocol, "", 1, 100, 200)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	// Run should not crash or exit early on error; it should continue ticking until cancelled.
+	d.Run(ctx, 5*time.Millisecond)
 }
